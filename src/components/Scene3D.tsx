@@ -4,7 +4,7 @@ import { Canvas } from '@react-three/fiber'
 import { OrbitControls, Grid, TransformControls, PerspectiveCamera } from '@react-three/drei'
 import { useRef, useState, useEffect } from 'react'
 import * as THREE from 'three'
-import { MetalObject } from '@/app/page'
+import type { MetalObject } from '@/types/metal-object'
 import { Grid3x3 } from 'lucide-react'
 
 interface Scene3DProps {

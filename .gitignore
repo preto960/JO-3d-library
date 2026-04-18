@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+.env
 
 # vercel
 .vercel
@@ -50,13 +51,9 @@ test
 prompt
 
 server.log
-# Skills directory
-/skills/
-
 # Project-specific directories to ignore
 /db/
 /upload/
-/download/
 /examples/
 /mini-services/
 /.zscripts/

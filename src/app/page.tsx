@@ -7,7 +7,16 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Slider } from '@/components/ui/slider'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import type { MetalObject, MeasurementUnit } from '@/types/metal-object'
+export type { MetalObject } from '@/types/metal-object'
 import { 
   Box, 
   Cylinder, 
@@ -18,52 +27,31 @@ import {
   ArrowLeft,
   ArrowRight,
   RotateCw,
-  Maximize2,
-  Minimize2,
   Save,
-  Undo2,
-  Redo2,
   Trash2,
   ChevronDown,
   ChevronUp,
   Wand2,
-  Layers
+  Copy,
+  FolderOpen,
 } from 'lucide-react'
 import dynamic from 'next/dynamic'
 
-// Dynamically import 3D viewer to avoid SSR issues
+// Carga solo en cliente: evita mismatch SSR/hidratación con R3F + dynamic().
 const Scene3D = dynamic(() => import('@/components/Scene3D').then(mod => ({ default: mod.Scene3D })), {
   ssr: false,
-  loading: () => (
-    <div className="flex items-center justify-center h-[600px] bg-gray-100 dark:bg-gray-900 rounded-lg">
+  loading: () => <Scene3DLoadingPlaceholder />,
+})
+
+function Scene3DLoadingPlaceholder() {
+  return (
+    <div className="flex h-full min-h-[500px] items-center justify-center bg-gray-100 dark:bg-gray-900">
       <div className="text-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-900 dark:border-gray-100 mx-auto mb-4"></div>
+        <div className="mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-b-2 border-gray-900 dark:border-gray-100" />
         <p className="text-gray-600 dark:text-gray-400">Cargando visor 3D...</p>
       </div>
     </div>
   )
-})
-
-// Types for our 3D objects
-export interface MetalObject {
-  id: string
-  type: 'box' | 'cylinder' | 'torus' | 'sphere' | 'tube' | 'custom'
-  materialType: string  // Specific material type like "Tubo Redondo 1 Pulg", "IPN 100", etc.
-  name: string
-  position: { x: number; y: number; z: number }
-  rotation: { x: number; y: number; z: number }
-  scale: { x: number; y: number; z: number }
-  dimensions: {
-    width?: number
-    height?: number
-    depth?: number
-    radius?: number
-    length?: number
-    tubeRadius?: number
-    thickness?: number
-  }
-  color: string
-  material?: 'steel' | 'iron' | 'aluminum' | 'custom'
 }
 
 // Material definitions for Venezuelan blacksmith market
@@ -148,12 +136,17 @@ const BLACKSMITH_MATERIALS = {
   ],
 }
 
+function parseMeasurementUnit(u: unknown): MeasurementUnit {
+  if (u === 'cm' || u === 'm' || u === 'in') return u
+  return 'mm'
+}
+
 export default function Home() {
   const [objects, setObjects] = useState<MetalObject[]>([])
   const [selectedObject, setSelectedObject] = useState<string | null>(null)
-  const [measurementUnit, setMeasurementUnit] = useState<'mm' | 'cm' | 'm'>('mm')
-  const [projectName, setProjectName] = useState('Proyecto sin título')
-  const [activeTab, setActiveTab] = useState('objects')
+  const [measurementUnit, setMeasurementUnit] = useState<MeasurementUnit>('mm')
+  const [activeTab, setActiveTab] = useState('position')
+  const [viewerMounted, setViewerMounted] = useState(false)
   const [materialsCollapsed, setMaterialsCollapsed] = useState(false)
   const [selectedCategory, setSelectedCategory] = useState<keyof typeof BLACKSMITH_MATERIALS>('tubos_redondos')
   const [selectedMaterial, setSelectedMaterial] = useState<string | null>(null)
@@ -162,11 +155,25 @@ export default function Home() {
   const [allStructures, setAllStructures] = useState<any[]>([])
   const [isLoadingStructures, setIsLoadingStructures] = useState(true)
 
+  type SavedPlanMeta = { id: string; name: string; updatedAt: string; createdAt: string }
+  const [savedPlans, setSavedPlans] = useState<SavedPlanMeta[]>([])
+  const [libraryPlanId, setLibraryPlanId] = useState<string | undefined>(undefined)
+  const [loadedPlanId, setLoadedPlanId] = useState<string | null>(null)
+  const [loadedPlanName, setLoadedPlanName] = useState('')
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false)
+  const [saveName, setSaveName] = useState('')
+  const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false)
+  const [duplicateName, setDuplicateName] = useState('')
+  const [plansLoading, setPlansLoading] = useState(false)
+  const [saveBusy, setSaveBusy] = useState(false)
+  const [dupBusy, setDupBusy] = useState(false)
+
   // Conversion factors to internal units (1 unit = 1 mm)
   const conversionFactors = {
     mm: 1,
     cm: 10,
-    m: 1000
+    m: 1000,
+    in: 25.4,
   }
 
   // Get current conversion factor
@@ -263,42 +270,6 @@ export default function Home() {
     }
     setObjects([...objects, newObject])
     setSelectedObject(newObject.id)
-  }
-
-  // Create a new object (legacy function for backward compatibility)
-  const createObject = (type: MetalObject['type'], name: string) => {
-    const newObject: MetalObject = {
-      id: `${type}-${Date.now()}`,
-      type,
-      materialType: name,
-      name: `${name} ${objects.filter(o => o.type === type).length + 1}`,
-      position: { x: 0, y: 0, z: 0 },
-      rotation: { x: 0, y: 0, z: 0 },
-      scale: { x: 1, y: 1, z: 1 },
-      dimensions: getDefaultDimensions(type),
-      color: '#888888',
-      material: 'steel'
-    }
-    setObjects([...objects, newObject])
-    setSelectedObject(newObject.id)
-  }
-
-  // Get default dimensions for object types
-  const getDefaultDimensions = (type: MetalObject['type']) => {
-    switch (type) {
-      case 'box':
-        return { width: 100, height: 20, depth: 20 }
-      case 'cylinder':
-        return { radius: 10, length: 100 }
-      case 'torus':
-        return { radius: 25, tubeRadius: 5 }
-      case 'sphere':
-        return { radius: 15 }
-      case 'tube':
-        return { radius: 8, thickness: 2, length: 100 }
-      default:
-        return { width: 100, height: 20, depth: 20 }
-    }
   }
 
   // Update object position
@@ -401,6 +372,8 @@ export default function Home() {
 
         // Clear existing objects and add new ones
         setObjects(newObjects)
+        setLoadedPlanId(null)
+        setLoadedPlanName('')
 
         // Select the last created object
         if (newObjects.length > 0) {
@@ -421,6 +394,142 @@ export default function Home() {
     // Clear existing objects when changing selection
     setObjects([])
     setSelectedObject(null)
+    setLoadedPlanId(null)
+    setLoadedPlanName('')
+  }
+
+  const fetchPlans = async () => {
+    setPlansLoading(true)
+    try {
+      const r = await fetch('/api/plans')
+      const data = await r.json()
+      if (!r.ok) throw new Error(data.error || 'No se pudieron listar los planos')
+      setSavedPlans(data.plans ?? [])
+    } catch (e) {
+      console.error(e)
+      setSavedPlans([])
+    } finally {
+      setPlansLoading(false)
+    }
+  }
+
+  const openSaveDialog = () => {
+    if (objects.length === 0) {
+      alert('No hay objetos en la escena para guardar.')
+      return
+    }
+    const base = loadedPlanName || objects[0]?.name || 'Mi plano'
+    setSaveName(base)
+    setSaveDialogOpen(true)
+  }
+
+  const saveAsNew = async () => {
+    const name = saveName.trim()
+    if (!name) return
+    setSaveBusy(true)
+    try {
+      const r = await fetch('/api/plans', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, objects, measurementUnit }),
+      })
+      const data = await r.json()
+      if (!r.ok) throw new Error(data.error || 'Error al guardar')
+      setLoadedPlanId(data.plan.id)
+      setLoadedPlanName(data.plan.name)
+      setLibraryPlanId(data.plan.id)
+      setSaveDialogOpen(false)
+      await fetchPlans()
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : 'Error al guardar')
+    } finally {
+      setSaveBusy(false)
+    }
+  }
+
+  const saveUpdateCurrent = async () => {
+    if (!loadedPlanId) return
+    const name = saveName.trim()
+    if (!name) return
+    setSaveBusy(true)
+    try {
+      const r = await fetch(`/api/plans/${loadedPlanId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, objects, measurementUnit }),
+      })
+      const data = await r.json()
+      if (!r.ok) throw new Error(data.error || 'Error al actualizar')
+      setLoadedPlanName(name)
+      setSaveDialogOpen(false)
+      await fetchPlans()
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : 'Error al actualizar')
+    } finally {
+      setSaveBusy(false)
+    }
+  }
+
+  const loadSelectedPlan = async () => {
+    if (!libraryPlanId) {
+      alert('Seleccioná un plano guardado.')
+      return
+    }
+    setPlansLoading(true)
+    try {
+      const r = await fetch(`/api/plans/${libraryPlanId}`)
+      const data = await r.json()
+      if (!r.ok) throw new Error(data.error || 'Error al cargar')
+      const p = data.plan
+      setObjects((p.objects as MetalObject[]) ?? [])
+      setMeasurementUnit(parseMeasurementUnit(p.measurementUnit))
+      setLoadedPlanId(p.id)
+      setLoadedPlanName(p.name)
+      setSelectedObject(null)
+      setSelectedStructureType('')
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : 'Error al cargar')
+    } finally {
+      setPlansLoading(false)
+    }
+  }
+
+  const openDuplicateDialog = () => {
+    if (!libraryPlanId) {
+      alert('Seleccioná un plano en el desplegable.')
+      return
+    }
+    const meta = savedPlans.find((p) => p.id === libraryPlanId)
+    setDuplicateName(`${meta?.name ?? 'Plano'} (copia)`)
+    setDuplicateDialogOpen(true)
+  }
+
+  const submitDuplicate = async () => {
+    if (!libraryPlanId) return
+    const name = duplicateName.trim()
+    if (!name) return
+    setDupBusy(true)
+    try {
+      const r = await fetch(`/api/plans/${libraryPlanId}/duplicate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      })
+      const data = await r.json()
+      if (!r.ok) throw new Error(data.error || 'Error al duplicar')
+      const p = data.plan
+      setObjects((p.objects as MetalObject[]) ?? [])
+      setMeasurementUnit(parseMeasurementUnit(p.measurementUnit))
+      setLoadedPlanId(p.id)
+      setLoadedPlanName(p.name)
+      setLibraryPlanId(p.id)
+      setDuplicateDialogOpen(false)
+      await fetchPlans()
+    } catch (e: unknown) {
+      alert(e instanceof Error ? e.message : 'Error al duplicar')
+    } finally {
+      setDupBusy(false)
+    }
   }
 
   // Load structures on component mount
@@ -428,12 +537,26 @@ export default function Home() {
     loadAllStructures()
   }, [])
 
+  useEffect(() => {
+    void fetchPlans()
+  }, [])
+
+  useEffect(() => {
+    setViewerMounted(true)
+  }, [])
+
+  useEffect(() => {
+    if (selectedObject) setActiveTab('position')
+  }, [selectedObject])
+
   // Clear all objects
   const clearScene = () => {
     if (objects.length === 0) return
     if (confirm('¿Estás seguro de que quieres limpiar toda la escena? Se eliminarán todos los objetos.')) {
       setObjects([])
       setSelectedObject(null)
+      setLoadedPlanId(null)
+      setLoadedPlanName('')
     }
   }
 
@@ -445,16 +568,21 @@ export default function Home() {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
-                🏗️ Modelador 3D para Herrería
+                🏗️ JO-3D
               </h1>
               <p className="text-sm text-slate-600 dark:text-slate-400">
                 Diseña estructuras metálicas con precisión milimétrica
               </p>
             </div>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" className="gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {loadedPlanId && (
+                <span className="text-xs text-slate-500 dark:text-slate-400 max-w-[200px] truncate" title={loadedPlanName}>
+                  Editando: {loadedPlanName}
+                </span>
+              )}
+              <Button variant="outline" size="sm" className="gap-2" onClick={openSaveDialog}>
                 <Save className="h-4 w-4" />
-                Guardar
+                Guardar plano
               </Button>
             </div>
           </div>
@@ -510,7 +638,7 @@ export default function Home() {
                   <div>
                     <Label htmlFor="material-select">Material</Label>
                     <Select
-                      value={selectedMaterial || ''}
+                      value={selectedMaterial ?? undefined}
                       onValueChange={(value) => setSelectedMaterial(value)}
                     >
                       <SelectTrigger id="material-select" className="mt-1">
@@ -552,7 +680,7 @@ export default function Home() {
                         </div>
                       ) : (
                         <Select
-                          value={selectedStructureType}
+                          value={selectedStructureType || undefined}
                           onValueChange={handleStructureTypeChange}
                         >
                           <SelectTrigger id="structure-type" className="mt-1">
@@ -685,6 +813,60 @@ export default function Home() {
                 </div>
               </CardContent>
             </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg flex items-center gap-2">
+                  <FolderOpen className="h-5 w-5" />
+                  Planos guardados
+                </CardTitle>
+                <CardDescription>Cargá, duplicá o guardá desde el botón superior.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {plansLoading && savedPlans.length === 0 ? (
+                  <p className="text-sm text-slate-500">Cargando biblioteca…</p>
+                ) : savedPlans.length === 0 ? (
+                  <p className="text-sm text-slate-500">Todavía no hay planos. Guardá uno con &quot;Guardar plano&quot;.</p>
+                ) : (
+                  <>
+                    <div>
+                      <Label htmlFor="saved-plan-select">Plano</Label>
+                      <Select
+                        value={libraryPlanId ?? undefined}
+                        onValueChange={(v) => setLibraryPlanId(v)}
+                      >
+                        <SelectTrigger id="saved-plan-select" className="mt-1 w-full max-w-full">
+                          <SelectValue placeholder="Elegí un plano…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {savedPlans.map((p) => (
+                            <SelectItem
+                              key={p.id}
+                              value={p.id}
+                              title={`${p.name} · ${new Date(p.updatedAt).toLocaleString()}`}
+                            >
+                              {p.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" variant="secondary" size="sm" onClick={() => void loadSelectedPlan()} disabled={!libraryPlanId || plansLoading}>
+                        Abrir en escena
+                      </Button>
+                      <Button type="button" variant="outline" size="sm" className="gap-1" onClick={openDuplicateDialog} disabled={!libraryPlanId}>
+                        <Copy className="h-4 w-4" />
+                        Duplicar…
+                      </Button>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => void fetchPlans()}>
+                        Refrescar lista
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </CardContent>
+            </Card>
           </div>
 
           {/* Right Panel - 3D Viewer and Controls */}
@@ -693,16 +875,20 @@ export default function Home() {
             <Card className="overflow-hidden">
               <CardContent className="p-0">
                 <div className="relative h-[500px] bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-900 dark:to-slate-800">
-                  <Scene3D
-                    objects={objects}
-                    selectedObject={selectedObject}
-                    onObjectSelect={setSelectedObject}
-                    onObjectUpdate={(id, updates) => {
-                      setObjects(objects.map(obj => 
-                        obj.id === id ? { ...obj, ...updates } : obj
-                      ))
-                    }}
-                  />
+                  {viewerMounted ? (
+                    <Scene3D
+                      objects={objects}
+                      selectedObject={selectedObject}
+                      onObjectSelect={setSelectedObject}
+                      onObjectUpdate={(id, updates) => {
+                        setObjects(objects.map(obj => 
+                          obj.id === id ? { ...obj, ...updates } : obj
+                        ))
+                      }}
+                    />
+                  ) : (
+                    <Scene3DLoadingPlaceholder />
+                  )}
                 </div>
               </CardContent>
             </Card>
@@ -976,12 +1162,78 @@ export default function Home() {
       <footer className="border-t bg-white/80 dark:bg-slate-950/80 backdrop-blur-sm mt-auto">
         <div className="container mx-auto px-4 py-4">
           <div className="flex items-center justify-between text-sm text-slate-600 dark:text-slate-400">
-            <p>Modelador 3D para Herrería - Diseño Profesional</p>
+            <p>JO-3D - Diseño Profesional</p>
             <p>{objects.length} objetos en escena</p>
             <p>Visor 3D interactivo - Arrastra para rotar, scroll para zoom</p>
           </div>
         </div>
       </footer>
+
+      <Dialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Guardar plano</DialogTitle>
+            <DialogDescription>
+              Elegí el nombre en la biblioteca. Si estás editando un plano cargado, podés actualizarlo o guardar una copia nueva.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="save-plan-name">Nombre</Label>
+            <Input
+              id="save-plan-name"
+              value={saveName}
+              onChange={(e) => setSaveName(e.target.value)}
+              placeholder="Ej. Portón cochera"
+            />
+          </div>
+          <DialogFooter className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+            <Button type="button" variant="outline" onClick={() => setSaveDialogOpen(false)} disabled={saveBusy}>
+              Cancelar
+            </Button>
+            {loadedPlanId ? (
+              <>
+                <Button type="button" variant="secondary" onClick={() => void saveAsNew()} disabled={saveBusy}>
+                  {saveBusy ? '…' : 'Guardar como copia nueva'}
+                </Button>
+                <Button type="button" onClick={() => void saveUpdateCurrent()} disabled={saveBusy}>
+                  {saveBusy ? '…' : 'Actualizar este plano'}
+                </Button>
+              </>
+            ) : (
+              <Button type="button" onClick={() => void saveAsNew()} disabled={saveBusy}>
+                {saveBusy ? '…' : 'Guardar'}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Duplicar plano</DialogTitle>
+            <DialogDescription>
+              Se crea un registro nuevo con los mismos objetos y te lo abre en la escena para que lo modifiques sin pisar el original.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            <Label htmlFor="dup-plan-name">Nombre del duplicado</Label>
+            <Input
+              id="dup-plan-name"
+              value={duplicateName}
+              onChange={(e) => setDuplicateName(e.target.value)}
+            />
+          </div>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setDuplicateDialogOpen(false)} disabled={dupBusy}>
+              Cancelar
+            </Button>
+            <Button type="button" onClick={() => void submitDuplicate()} disabled={dupBusy}>
+              {dupBusy ? 'Creando…' : 'Crear copia'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -996,7 +1248,7 @@ function DimensionInputs({
   measurementUnit: string
   onUpdate: (id: string, dimension: string, value: number) => void 
 }) {
-  const conversionFactors = { mm: 1, cm: 10, m: 1000 }
+  const conversionFactors = { mm: 1, cm: 10, m: 1000, in: 25.4 }
   const factor = conversionFactors[measurementUnit as keyof typeof conversionFactors] || 1
 
   const renderInput = (label: string, dimension: string, value?: number) => {
